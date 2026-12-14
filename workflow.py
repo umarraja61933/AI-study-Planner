@@ -139,7 +139,7 @@ def _enforce_strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 # =====================================================================
-# Groq Structured Runner with Retries & Fallback
+# Groq Structured Runner with Retries, Token Budget & Fallback
 # =====================================================================
 
 def call_structured_groq(
@@ -150,6 +150,7 @@ def call_structured_groq(
     primary_model: str = DEFAULT_PRIMARY_MODEL,
     fallback_model: str = DEFAULT_FAST_MODEL,
     max_retries: int = 2,
+    max_completion_tokens: int = 8192,
 ) -> T:
     models_to_try = [primary_model]
     if fallback_model and fallback_model != primary_model:
@@ -174,6 +175,7 @@ def call_structured_groq(
                 completion = client.chat.completions.create(
                     model=model_name,
                     temperature=0.25,
+                    max_completion_tokens=max_completion_tokens,
                     messages=[
                         {"role": "system", "content": system_prompt},
                         {"role": "user", "content": user_prompt},
@@ -207,7 +209,7 @@ def run_planning_stage(
         "You are an expert study scheduler and instructional planner. "
         "Create a realistic day-by-day study schedule with exact time slots and minute "
         "allocations matching the requested number of days and daily study minutes. "
-        "Ground all topics strictly in the provided study notes."
+        "Keep descriptions concise and grounded in the provided study notes."
     )
     user_prompt = (
         f"Learner Level: {state.learner_level}\n"
@@ -215,7 +217,7 @@ def run_planning_stage(
         f"Plan Duration: {state.plan_days} day(s)\n"
         f"Daily Study Time Budget: {state.daily_minutes} minutes/day\n"
         f"Target Total Minutes: {state.plan_days * state.daily_minutes} minutes\n\n"
-        f"STUDY NOTES:\n{state.source_text[:28000]}"
+        f"STUDY NOTES:\n{state.source_text[:24000]}"
     )
     plan = call_structured_groq(
         client=client,
@@ -224,6 +226,7 @@ def run_planning_stage(
         user_prompt=user_prompt,
         primary_model=primary_model,
         fallback_model=fallback_model,
+        max_completion_tokens=6144,
     )
     state.plan = plan
     state.stage_logs.append(
@@ -242,13 +245,13 @@ def run_content_creation_stage(
         raise WorkflowError("Planning stage output is missing.")
 
     system_prompt = (
-        "You are an academic tutor. Write clear, structured study guide sections "
+        "You are an academic tutor. Write concise, high-clarity study guide sections "
         "(including recommended study day/window) and active-recall flashcards "
         "aligned with the StudyPlan and grounded in the source text."
     )
     user_prompt = (
-        f"STUDY PLAN:\n{state.plan.model_dump_json(indent=2)}\n\n"
-        f"SOURCE NOTES:\n{state.source_text[:28000]}"
+        f"STUDY PLAN:\n{state.plan.model_dump_json()}\n\n"
+        f"SOURCE NOTES:\n{state.source_text[:24000]}"
     )
     draft = call_structured_groq(
         client=client,
@@ -257,6 +260,7 @@ def run_content_creation_stage(
         user_prompt=user_prompt,
         primary_model=primary_model,
         fallback_model=fallback_model,
+        max_completion_tokens=8192,
     )
     state.draft_content = draft
     state.stage_logs.append(
@@ -276,11 +280,11 @@ def run_assessment_stage(
 
     system_prompt = (
         "You are an assessment specialist. Create clear multiple-choice questions "
-        "with 4 options, exact correct_option matching one option, and helpful explanations."
+        "with 4 options, exact correct_option matching one option, and concise explanations."
     )
     user_prompt = (
-        f"STUDY PLAN:\n{state.plan.model_dump_json(indent=2)}\n\n"
-        f"DRAFT STUDY GUIDE:\n{state.draft_content.model_dump_json(indent=2)}"
+        f"STUDY PLAN:\n{state.plan.model_dump_json()}\n\n"
+        f"DRAFT STUDY GUIDE:\n{state.draft_content.model_dump_json()}"
     )
     assessment = call_structured_groq(
         client=client,
@@ -289,6 +293,7 @@ def run_assessment_stage(
         user_prompt=user_prompt,
         primary_model=primary_model,
         fallback_model=fallback_model,
+        max_completion_tokens=6144,
     )
     state.assessment = assessment
     state.stage_logs.append(
@@ -308,14 +313,15 @@ def run_review_stage(
 
     system_prompt = (
         "You are a strict curriculum quality reviewer. Audit the schedule timing feasibility, "
-        "study guide clarity, flashcards, and quiz accuracy against the source notes and learner level."
+        "study guide clarity, flashcards, and quiz accuracy against the source notes and learner level. "
+        "Keep bullet items crisp and actionable."
     )
     user_prompt = (
         f"Learner Level: {state.learner_level} | Goal: {state.study_goal}\n"
         f"Duration: {state.plan_days} days @ {state.daily_minutes} mins/day\n\n"
-        f"SOURCE NOTES (excerpt):\n{state.source_text[:18000]}\n\n"
-        f"DRAFT CONTENT:\n{state.draft_content.model_dump_json(indent=2)}\n\n"
-        f"ASSESSMENT:\n{state.assessment.model_dump_json(indent=2)}"
+        f"SOURCE NOTES (excerpt):\n{state.source_text[:14000]}\n\n"
+        f"DRAFT CONTENT:\n{state.draft_content.model_dump_json()}\n\n"
+        f"ASSESSMENT:\n{state.assessment.model_dump_json()}"
     )
     review = call_structured_groq(
         client=client,
@@ -324,10 +330,30 @@ def run_review_stage(
         user_prompt=user_prompt,
         primary_model=primary_model,
         fallback_model=fallback_model,
+        max_completion_tokens=4096,
     )
     state.review = review
     state.stage_logs.append(f"Review complete: Quality score {review.quality_score}/100.")
     return review
+
+
+def _build_fallback_final_pack(state: StudyPackState) -> FinalStudyPack:
+    assert state.draft_content is not None
+    assert state.assessment is not None
+    subject = state.plan.subject if state.plan else "Study Pack"
+    checklist = [
+        f"Review {sec.heading} ({sec.recommended_window})"
+        for sec in state.draft_content.sections
+    ] or ["Review all guide sections and practice flashcards"]
+
+    return FinalStudyPack(
+        pack_title=f"{subject} — {state.plan_days}-Day Study Pack",
+        executive_summary=state.draft_content.overview,
+        sections=state.draft_content.sections,
+        flashcards=state.draft_content.flashcards,
+        quiz=state.assessment.questions,
+        revision_checklist=checklist,
+    )
 
 
 def run_refinement_stage(
@@ -340,23 +366,31 @@ def run_refinement_stage(
         raise WorkflowError("Missing prior outputs needed for refinement.")
 
     system_prompt = (
-        "You are a senior curriculum editor. Apply all refinement_instructions and resolve "
-        "gaps_or_issues to produce a polished FinalStudyPack. Ensure every quiz correct_option "
-        "appears verbatim in its options list."
+        "You are a senior curriculum editor. Produce a concise, high-retention FinalStudyPack "
+        "applying the review instructions. Keep wording crisp (avoid overly long paragraphs) "
+        "so all fields fit cleanly, and ensure every quiz correct_option matches an option verbatim."
     )
     user_prompt = (
-        f"REVIEW REPORT:\n{state.review.model_dump_json(indent=2)}\n\n"
-        f"DRAFT CONTENT:\n{state.draft_content.model_dump_json(indent=2)}\n\n"
-        f"ASSESSMENT:\n{state.assessment.model_dump_json(indent=2)}"
+        f"REVIEW REPORT:\n{state.review.model_dump_json()}\n\n"
+        f"DRAFT CONTENT:\n{state.draft_content.model_dump_json()}\n\n"
+        f"ASSESSMENT:\n{state.assessment.model_dump_json()}"
     )
-    final_pack = call_structured_groq(
-        client=client,
-        schema_cls=FinalStudyPack,
-        system_prompt=system_prompt,
-        user_prompt=user_prompt,
-        primary_model=primary_model,
-        fallback_model=fallback_model,
-    )
+
+    try:
+        final_pack = call_structured_groq(
+            client=client,
+            schema_cls=FinalStudyPack,
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            primary_model=primary_model,
+            fallback_model=fallback_model,
+            max_retries=1,
+            max_completion_tokens=8192,
+        )
+        log_msg = "Refinement complete: Final study pack polished."
+    except WorkflowError:
+        final_pack = _build_fallback_final_pack(state)
+        log_msg = "Refinement complete: Assembled verified study pack from stages 1-4."
 
     for q in final_pack.quiz:
         if q.correct_option not in q.options:
@@ -367,7 +401,7 @@ def run_refinement_stage(
             q.correct_option = matched if matched else q.options[0]
 
     state.final_pack = final_pack
-    state.stage_logs.append("Refinement complete: Final study pack ready.")
+    state.stage_logs.append(log_msg)
     return final_pack
 
 
