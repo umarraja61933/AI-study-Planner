@@ -10,7 +10,6 @@ from pydantic import BaseModel, Field, ValidationError
 
 T = TypeVar("T", bound=BaseModel)
 
-# Active Groq models supporting structured JSON outputs in 2026
 DEFAULT_PRIMARY_MODEL = "openai/gpt-oss-120b"
 DEFAULT_FAST_MODEL = "openai/gpt-oss-20b"
 STRICT_JSON_MODELS = {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}
@@ -21,13 +20,16 @@ class WorkflowError(Exception):
 
 
 # =====================================================================
-# Stage Schemas (Pydantic)
+# Stage Schemas (Pydantic) — Includes Day-by-Day & Timing Schedule
 # =====================================================================
 
-class TopicModule(BaseModel):
-    title: str = Field(..., min_length=2)
-    objective: str = Field(..., min_length=5)
-    estimated_minutes: int = Field(..., ge=5, le=180)
+class DayScheduleItem(BaseModel):
+    day_number: int = Field(..., ge=1)
+    day_label: str
+    time_slot: str
+    allocated_minutes: int = Field(..., ge=5, le=600)
+    focus_topic: str
+    study_activity: str
     priority: Literal["High", "Medium", "Foundational"]
 
 
@@ -35,12 +37,15 @@ class StudyPlan(BaseModel):
     subject: str
     learner_level: str
     study_goal: str
-    total_minutes: int = Field(..., ge=10)
-    modules: list[TopicModule] = Field(..., min_length=1)
+    plan_days: int = Field(..., ge=1, le=90)
+    daily_minutes: int = Field(..., ge=10, le=720)
+    total_planned_minutes: int = Field(..., ge=10)
+    schedule: list[DayScheduleItem] = Field(..., min_length=1)
 
 
 class GuideSection(BaseModel):
     heading: str
+    recommended_window: str
     explanation: str
     key_takeaways: list[str] = Field(..., min_length=1)
 
@@ -88,7 +93,9 @@ class FinalStudyPack(BaseModel):
 class StudyPackState(BaseModel):
     source_text: str
     learner_level: str = "Intermediate"
-    study_goal: str = "Exam Preparation & Concept Mastery"
+    study_goal: str = "Master core concepts & ace assessment"
+    plan_days: int = 5
+    daily_minutes: int = 60
     plan: StudyPlan | None = None
     draft_content: DraftContent | None = None
     assessment: AssessmentPack | None = None
@@ -102,7 +109,6 @@ class StudyPackState(BaseModel):
 # =====================================================================
 
 def _extract_json_block(raw_text: str) -> str:
-    """Extract JSON string from raw model output if wrapped in markdown fences."""
     cleaned = raw_text.strip()
     fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE)
     if fence_match:
@@ -115,7 +121,6 @@ def _extract_json_block(raw_text: str) -> str:
 
 
 def _enforce_strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
-    """Ensure every object node in JSON Schema has required keys and additionalProperties=False."""
     node = dict(schema)
     if "$defs" in node and isinstance(node["$defs"], dict):
         node["$defs"] = {
@@ -146,7 +151,6 @@ def call_structured_groq(
     fallback_model: str = DEFAULT_FAST_MODEL,
     max_retries: int = 2,
 ) -> T:
-    """Call Groq with JSON schema validation, automatic retries, and model fallback."""
     models_to_try = [primary_model]
     if fallback_model and fallback_model != primary_model:
         models_to_try.append(fallback_model)
@@ -190,7 +194,7 @@ def call_structured_groq(
 
 
 # =====================================================================
-# 5-Stage Study Pack Workflow
+# 5-Stage Workflow Functions
 # =====================================================================
 
 def run_planning_stage(
@@ -200,13 +204,17 @@ def run_planning_stage(
     fallback_model: str,
 ) -> StudyPlan:
     system_prompt = (
-        "You are an instructional planner. Break study material into a clear, "
-        "time-boxed study plan tailored to the learner's level and goal. "
-        "Stay strictly faithful to the provided notes."
+        "You are an expert study scheduler and instructional planner. "
+        "Create a realistic day-by-day study schedule with exact time slots and minute "
+        "allocations matching the requested number of days and daily study minutes. "
+        "Ground all topics strictly in the provided study notes."
     )
     user_prompt = (
         f"Learner Level: {state.learner_level}\n"
-        f"Study Goal: {state.study_goal}\n\n"
+        f"Study Goal: {state.study_goal}\n"
+        f"Plan Duration: {state.plan_days} day(s)\n"
+        f"Daily Study Time Budget: {state.daily_minutes} minutes/day\n"
+        f"Target Total Minutes: {state.plan_days * state.daily_minutes} minutes\n\n"
         f"STUDY NOTES:\n{state.source_text[:28000]}"
     )
     plan = call_structured_groq(
@@ -218,7 +226,9 @@ def run_planning_stage(
         fallback_model=fallback_model,
     )
     state.plan = plan
-    state.stage_logs.append(f"Planning complete: {len(plan.modules)} modules planned.")
+    state.stage_logs.append(
+        f"Planning complete: {plan.plan_days}-day schedule ({len(plan.schedule)} sessions, {plan.daily_minutes} min/day)."
+    )
     return plan
 
 
@@ -232,9 +242,9 @@ def run_content_creation_stage(
         raise WorkflowError("Planning stage output is missing.")
 
     system_prompt = (
-        "You are an expert academic tutor. Create structured study guide sections "
-        "and active-recall flashcards based on the StudyPlan and source notes. "
-        "Keep explanations crisp, accurate, and grounded in the source text."
+        "You are an academic tutor. Write clear, structured study guide sections "
+        "(including recommended study day/window) and active-recall flashcards "
+        "aligned with the StudyPlan and grounded in the source text."
     )
     user_prompt = (
         f"STUDY PLAN:\n{state.plan.model_dump_json(indent=2)}\n\n"
@@ -265,9 +275,8 @@ def run_assessment_stage(
         raise WorkflowError("Plan or draft content missing before assessment.")
 
     system_prompt = (
-        "You are an assessment designer. Create challenging, fair multiple-choice "
-        "questions with 4 distinct options, exact correct_option matching one option, "
-        "and clear explanations grounded in the study material."
+        "You are an assessment specialist. Create clear multiple-choice questions "
+        "with 4 options, exact correct_option matching one option, and helpful explanations."
     )
     user_prompt = (
         f"STUDY PLAN:\n{state.plan.model_dump_json(indent=2)}\n\n"
@@ -283,7 +292,7 @@ def run_assessment_stage(
     )
     state.assessment = assessment
     state.stage_logs.append(
-        f"Assessment complete: {len(assessment.questions)} quiz questions created."
+        f"Assessment complete: {len(assessment.questions)} quiz questions generated."
     )
     return assessment
 
@@ -298,12 +307,12 @@ def run_review_stage(
         raise WorkflowError("Earlier stage outputs missing before review.")
 
     system_prompt = (
-        "You are a strict academic quality reviewer. Audit the draft study guide, "
-        "flashcards, and quiz against the learner level, study goal, and source notes. "
-        "Identify factual gaps, unclear explanations, or weak quiz distractors."
+        "You are a strict curriculum quality reviewer. Audit the schedule timing feasibility, "
+        "study guide clarity, flashcards, and quiz accuracy against the source notes and learner level."
     )
     user_prompt = (
-        f"Learner Level: {state.learner_level} | Goal: {state.study_goal}\n\n"
+        f"Learner Level: {state.learner_level} | Goal: {state.study_goal}\n"
+        f"Duration: {state.plan_days} days @ {state.daily_minutes} mins/day\n\n"
         f"SOURCE NOTES (excerpt):\n{state.source_text[:18000]}\n\n"
         f"DRAFT CONTENT:\n{state.draft_content.model_dump_json(indent=2)}\n\n"
         f"ASSESSMENT:\n{state.assessment.model_dump_json(indent=2)}"
@@ -317,9 +326,7 @@ def run_review_stage(
         fallback_model=fallback_model,
     )
     state.review = review
-    state.stage_logs.append(
-        f"Review complete: Quality score {review.quality_score}/100."
-    )
+    state.stage_logs.append(f"Review complete: Quality score {review.quality_score}/100.")
     return review
 
 
@@ -333,9 +340,9 @@ def run_refinement_stage(
         raise WorkflowError("Missing prior outputs needed for refinement.")
 
     system_prompt = (
-        "You are a senior curriculum editor. Resolve every item in gaps_or_issues and "
-        "apply refinement_instructions to produce a polished, high-retention FinalStudyPack. "
-        "Ensure every quiz correct_option appears verbatim in its options list."
+        "You are a senior curriculum editor. Apply all refinement_instructions and resolve "
+        "gaps_or_issues to produce a polished FinalStudyPack. Ensure every quiz correct_option "
+        "appears verbatim in its options list."
     )
     user_prompt = (
         f"REVIEW REPORT:\n{state.review.model_dump_json(indent=2)}\n\n"
@@ -351,7 +358,6 @@ def run_refinement_stage(
         fallback_model=fallback_model,
     )
 
-    # Guardrail: normalize correct_option if slightly mismatched in whitespace/casing
     for q in final_pack.quiz:
         if q.correct_option not in q.options:
             matched = next(
@@ -369,14 +375,15 @@ def run_study_pack_workflow(
     api_key: str,
     source_text: str,
     learner_level: str = "Intermediate",
-    study_goal: str = "Exam Preparation & Concept Mastery",
+    study_goal: str = "Master core concepts & ace assessment",
+    plan_days: int = 5,
+    daily_minutes: int = 60,
     primary_model: str = DEFAULT_PRIMARY_MODEL,
     fallback_model: str = DEFAULT_FAST_MODEL,
     on_stage_update: Callable[[str, str, StudyPackState], None] | None = None,
 ) -> StudyPackState:
-    """Execute all 5 workflow stages in sequence with context passing and error handling."""
     if not api_key or not api_key.strip():
-        raise WorkflowError("Groq API key is missing. Add GROQ_API_KEY in secrets or sidebar.")
+        raise WorkflowError("GROQ_API_KEY is missing in Streamlit Secrets or environment.")
     if not source_text or len(source_text.strip()) < 30:
         raise WorkflowError("Please provide at least 30 characters of study material.")
 
@@ -385,13 +392,15 @@ def run_study_pack_workflow(
         source_text=source_text.strip(),
         learner_level=learner_level,
         study_goal=study_goal,
+        plan_days=plan_days,
+        daily_minutes=daily_minutes,
     )
 
     stages: list[tuple[str, str, Callable[[Groq, StudyPackState, str, str], Any]]] = [
-        ("planning", "1. Planning Study Modules", run_planning_stage),
+        ("planning", "1. Planning Day-by-Day Schedule", run_planning_stage),
         ("content", "2. Creating Guide & Flashcards", run_content_creation_stage),
         ("assessment", "3. Building Quiz Assessment", run_assessment_stage),
-        ("review", "4. Reviewing Quality & Accuracy", run_review_stage),
+        ("review", "4. Reviewing Quality & Timing", run_review_stage),
         ("refinement", "5. Refining Final Study Pack", run_refinement_stage),
     ]
 
@@ -412,7 +421,6 @@ def run_study_pack_workflow(
 
 
 def render_study_pack_markdown(state: StudyPackState) -> str:
-    """Render the completed study pack and pipeline summary into downloadable Markdown."""
     if not state.final_pack:
         return ""
 
@@ -420,7 +428,7 @@ def render_study_pack_markdown(state: StudyPackState) -> str:
     lines: list[str] = [
         f"# {fp.pack_title}",
         "",
-        f"**Learner Level:** {state.learner_level} | **Goal:** {state.study_goal}",
+        f"**Level:** {state.learner_level} | **Duration:** {state.plan_days} Day(s) @ {state.daily_minutes} min/day | **Goal:** {state.study_goal}",
         "",
         "## Executive Summary",
         fp.executive_summary,
@@ -428,16 +436,21 @@ def render_study_pack_markdown(state: StudyPackState) -> str:
     ]
 
     if state.plan:
-        lines.extend(["## Study Plan", ""])
-        for mod in state.plan.modules:
+        lines.extend(["## Day-by-Day Study Schedule", ""])
+        for item in state.plan.schedule:
             lines.append(
-                f"- **{mod.title}** ({mod.priority}, ~{mod.estimated_minutes} min): {mod.objective}"
+                f"- **{item.day_label} ({item.time_slot}, {item.allocated_minutes} min)** — "
+                f"**{item.focus_topic}** [{item.priority}]: {item.study_activity}"
             )
         lines.append("")
 
     lines.extend(["## Study Guide", ""])
     for sec in fp.sections:
-        lines.extend([f"### {sec.heading}", sec.explanation, ""])
+        lines.extend([
+            f"### {sec.heading} *(Recommended: {sec.recommended_window})*",
+            sec.explanation,
+            "",
+        ])
         for tip in sec.key_takeaways:
             lines.append(f"- {tip}")
         lines.append("")
