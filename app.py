@@ -21,233 +21,299 @@ from workflow import (
 load_dotenv()
 
 st.set_page_config(
-    page_title="AuraStudy AI — Multi-Stage Study Pack Studio",
-    page_icon="⚡",
+    page_title="AuraStudy AI — Smart Study Schedule & Pack Studio",
+    page_icon="✨",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
 
 # =====================================================================
-# High-Contrast Animated Gradient Theme (All Widgets Styled Cleanly)
+# Light, High-Contrast EdTech UI Theme with Smooth Animations
 # =====================================================================
 
 CUSTOM_CSS = """
 <style>
-@keyframes gradientFlow {
+@keyframes softGradient {
   0% { background-position: 0% 50%; }
   50% { background-position: 100% 50%; }
   100% { background-position: 0% 50%; }
 }
 
-@keyframes subtleFloat {
-  0%, 100% { transform: translateY(0px); }
-  50% { transform: translateY(-2px); }
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0px) rotate(0deg); }
+  50% { transform: translateY(-6px) rotate(2deg); }
 }
 
-@keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(8px); }
+@keyframes revealUp {
+  from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Main App Animated Background */
+/* Light, airy background with subtle pastel gradient */
 .stApp {
-  background: linear-gradient(-45deg, #0b1120, #111b33, #17203f, #0d2238);
-  background-size: 300% 300%;
-  animation: gradientFlow 15s ease infinite;
-  color: #f1f5f9;
+  background: linear-gradient(135deg, #fdfbff 0%, #f3f6ff 48%, #fff8f2 100%);
+  background-size: 240% 240%;
+  animation: softGradient 18s ease infinite;
+  color: #1e293b;
 }
 
-/* Sidebar High-Contrast Styling */
+/* Clean light sidebar (no API key or model pickers exposed) */
 [data-testid="stSidebar"] {
-  background: linear-gradient(180deg, #0f172a 0%, #162038 100%) !important;
-  border-right: 1px solid rgba(148, 163, 184, 0.25) !important;
+  background: linear-gradient(180deg, #ffffff 0%, #f6f8ff 100%) !important;
+  border-right: 1px solid #e2e8f0 !important;
 }
 
-[data-testid="stSidebar"] * {
-  color: #f1f5f9 !important;
+[data-testid="stSidebar"] h1,
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] span {
+  color: #1e293b !important;
 }
 
-/* Global Text & Headings */
-.stApp h1, .stApp h2, .stApp h3, .stApp h4, .stApp label, .stApp p, .stMarkdown {
-  color: #f8fafc !important;
+/* Main text & headings with crisp dark contrast */
+.stApp h1, .stApp h2, .stApp h3, .stApp h4 {
+  color: #0f172a !important;
+  font-weight: 700;
 }
 
-/* Inputs, Textareas, Selectboxes */
+.stApp label, .stApp p, .stApp .stMarkdown {
+  color: #1e293b !important;
+}
+
+/* Light crisp inputs & selects */
 .stApp textarea,
 .stApp input[type="text"],
-.stApp input[type="password"] {
-  background-color: #1e293b !important;
-  color: #f8fafc !important;
-  border: 1.5px solid #475569 !important;
-  border-radius: 10px !important;
+.stApp input[type="number"] {
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border: 1.5px solid #cbd5e1 !important;
+  border-radius: 12px !important;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease !important;
 }
 
 .stApp textarea:focus,
 .stApp input[type="text"]:focus,
-.stApp input[type="password"]:focus {
-  border-color: #38bdf8 !important;
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25) !important;
+.stApp input[type="number"]:focus {
+  border-color: #7c3aed !important;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.14) !important;
 }
 
 [data-baseweb="select"] > div {
-  background-color: #1e293b !important;
-  color: #f8fafc !important;
-  border: 1.5px solid #475569 !important;
-  border-radius: 10px !important;
+  background-color: #ffffff !important;
+  color: #0f172a !important;
+  border: 1.5px solid #cbd5e1 !important;
+  border-radius: 12px !important;
 }
 
 [data-baseweb="popover"] div,
 [data-baseweb="menu"] div,
 ul[role="listbox"] li {
-  background-color: #1e293b !important;
-  color: #f8fafc !important;
+  background-color: #ffffff !important;
+  color: #0f172a !important;
 }
 
-/* File Uploader Dropzone High-Contrast Fix */
+/* Light file dropzone */
 [data-testid="stFileUploaderDropzone"] {
-  background: linear-gradient(135deg, #162038 0%, #1e293b 100%) !important;
-  border: 2px dashed #38bdf8 !important;
-  border-radius: 14px !important;
-  padding: 1.2rem !important;
+  background: linear-gradient(135deg, #ffffff 0%, #f5f3ff 100%) !important;
+  border: 2px dashed #8b5cf6 !important;
+  border-radius: 16px !important;
+  padding: 1.25rem !important;
+  transition: transform 0.2s ease, border-color 0.2s ease !important;
+}
+
+[data-testid="stFileUploaderDropzone"]:hover {
+  transform: translateY(-2px);
+  border-color: #ec4899 !important;
 }
 
 [data-testid="stFileUploaderDropzone"] * {
-  color: #f1f5f9 !important;
+  color: #1e293b !important;
 }
 
 [data-testid="stFileUploaderDropzone"] button {
-  background-color: #0284c7 !important;
+  background: linear-gradient(90deg, #7c3aed, #ec4899) !important;
   color: #ffffff !important;
   border: none !important;
-  border-radius: 8px !important;
+  border-radius: 9px !important;
   font-weight: 600 !important;
 }
 
-/* Hero Banner */
-.hero-box {
-  background: linear-gradient(125deg, #132238 0%, #1e2952 55%, #11364b 100%);
-  border: 1px solid rgba(125, 211, 252, 0.32);
-  border-radius: 18px;
-  padding: 1.5rem 1.8rem;
-  margin-bottom: 1.1rem;
-  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
-  animation: fadeInUp 0.45s ease-out, subtleFloat 6s ease-in-out infinite;
+/* Hero Banner with vibrant light-surface gradient & floating orb */
+.hero-surface {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(120deg, #ffffff 0%, #eef2ff 50%, #fdf2f8 100%);
+  border: 1.5px solid #e0e7ff;
+  border-radius: 22px;
+  padding: 1.7rem 2rem;
+  margin-bottom: 1.15rem;
+  box-shadow: 0 12px 28px rgba(79, 70, 229, 0.08);
+  animation: revealUp 0.45s ease-out;
 }
 
-.hero-tag {
-  display: inline-block;
-  background: linear-gradient(90deg, #38bdf8, #34d399);
-  color: #06101d !important;
-  font-size: 0.75rem;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  padding: 0.25rem 0.7rem;
+.hero-orb {
+  position: absolute;
+  right: -28px;
+  top: -28px;
+  width: 140px;
+  height: 140px;
   border-radius: 999px;
-  margin-bottom: 0.55rem;
+  background: radial-gradient(circle, rgba(236, 72, 153, 0.22), rgba(124, 58, 237, 0.06));
+  animation: floatSlow 5s ease-in-out infinite;
+  pointer-events: none;
 }
 
-.hero-heading {
-  font-size: 1.9rem;
+.hero-chip {
+  display: inline-block;
+  background: linear-gradient(90deg, #ede9fe, #fce7f3);
+  color: #5b21b6 !important;
+  border: 1px solid #ddd6fe;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 0.28rem 0.75rem;
+  border-radius: 999px;
+  margin-bottom: 0.6rem;
+}
+
+.hero-title {
+  font-size: 2rem;
   font-weight: 800;
-  color: #ffffff !important;
+  color: #0f172a !important;
   margin: 0 0 0.35rem 0;
 }
 
-.hero-desc {
-  font-size: 0.98rem;
-  color: #e2e8f0 !important;
+.hero-subtitle {
+  font-size: 1rem;
+  color: #334155 !important;
   margin: 0;
+  max-width: 820px;
 }
 
-/* 5-Stage Progress Grid */
-.stage-grid {
+/* 5-Stage Progress Strip */
+.stages-row {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.7rem;
+  gap: 0.75rem;
   margin: 0.75rem 0 1.25rem 0;
 }
 
-.stage-card {
-  background-color: #162038;
-  border: 1.5px solid #334155;
-  border-radius: 12px;
-  padding: 0.75rem 0.8rem;
+.stage-box {
+  background-color: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 0.75rem 0.85rem;
   text-align: center;
-  transition: transform 0.2s ease, border-color 0.2s ease;
-  animation: fadeInUp 0.4s ease-out;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  animation: revealUp 0.4s ease-out;
 }
 
-.stage-card:hover {
-  transform: translateY(-2px);
-  border-color: #7dd3fc;
+.stage-box:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 18px rgba(124, 58, 237, 0.12);
+  border-color: #a78bfa;
 }
 
-.stage-card.active {
-  background: linear-gradient(135deg, #0369a1, #3730a3);
-  border-color: #7dd3fc;
+.stage-box.active {
+  background: linear-gradient(135deg, #ede9fe, #e0f2fe);
+  border-color: #7c3aed;
 }
 
-.stage-card.done {
-  background: linear-gradient(135deg, #065f46, #134e4a);
-  border-color: #34d399;
+.stage-box.done {
+  background: linear-gradient(135deg, #ecfdf5, #f0fdfa);
+  border-color: #10b981;
 }
 
-.stage-title {
+.stage-name {
   font-size: 0.86rem;
   font-weight: 700;
-  color: #ffffff !important;
+  color: #0f172a !important;
 }
 
-.stage-sub {
+.stage-state {
   font-size: 0.76rem;
   font-weight: 600;
-  color: #e2e8f0 !important;
+  color: #475569 !important;
   margin-top: 0.2rem;
 }
 
-/* Output Content Cards */
-.content-card {
-  background-color: #162038;
-  border: 1px solid #334155;
-  border-radius: 14px;
+/* Light Cards for Schedule, Flashcards & Summaries */
+.light-card {
+  background-color: #ffffff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 16px;
   padding: 1.1rem 1.25rem;
   margin-bottom: 0.9rem;
-  animation: fadeInUp 0.35s ease-out;
+  box-shadow: 0 6px 16px rgba(15, 23, 42, 0.04);
+  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  animation: revealUp 0.35s ease-out;
 }
 
-.card-front {
-  color: #7dd3fc !important;
+.light-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 22px rgba(124, 58, 237, 0.1);
+  border-color: #c4b5fd;
+}
+
+.badge-pill {
+  display: inline-block;
+  padding: 0.18rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: #f3e8ff;
+  color: #6b21a8 !important;
+  margin-right: 0.4rem;
+}
+
+.badge-time {
+  display: inline-block;
+  padding: 0.18rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  background: #e0f2fe;
+  color: #0369a1 !important;
+}
+
+.fc-question {
+  color: #5b21b6 !important;
   font-weight: 700;
   font-size: 1rem;
   margin-bottom: 0.35rem;
 }
 
-.card-back {
-  color: #f8fafc !important;
+.fc-answer {
+  color: #1e293b !important;
   font-size: 0.95rem;
 }
 
 /* Primary Action Buttons */
 .stButton > button,
 .stDownloadButton > button {
-  background: linear-gradient(90deg, #0284c7, #2563eb) !important;
+  background: linear-gradient(90deg, #7c3aed 0%, #db2777 100%) !important;
   color: #ffffff !important;
-  border: 1px solid rgba(186, 230, 253, 0.35) !important;
-  border-radius: 10px !important;
+  border: none !important;
+  border-radius: 12px !important;
   font-weight: 700 !important;
-  padding: 0.6rem 1.15rem !important;
-  transition: transform 0.15s ease, filter 0.2s ease !important;
+  padding: 0.62rem 1.2rem !important;
+  box-shadow: 0 8px 20px rgba(124, 58, 237, 0.22) !important;
+  transition: transform 0.18s ease, box-shadow 0.2s ease, filter 0.2s ease !important;
 }
 
 .stButton > button:hover,
 .stDownloadButton > button:hover {
-  transform: translateY(-1px);
-  filter: brightness(1.12);
+  transform: translateY(-2px);
+  box-shadow: 0 12px 24px rgba(219, 39, 119, 0.28) !important;
+  filter: brightness(1.05);
 }
 
 @media (max-width: 900px) {
-  .stage-grid {
+  .stages-row {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
@@ -258,25 +324,19 @@ st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 
 
 # =====================================================================
-# File Extraction & Secrets Resolution
+# Helpers: Secrets Resolution, File Extraction & Stage Bar
 # =====================================================================
 
-def resolve_groq_api_key(sidebar_key: str) -> str:
-    """Resolve Groq API key from Streamlit secrets, environment, or sidebar."""
+def get_groq_api_key() -> str:
+    """Read GROQ_API_KEY strictly from Streamlit secrets or environment."""
     try:
-        secret_key = st.secrets.get("GROQ_API_KEY", "")
+        secret_val = st.secrets.get("GROQ_API_KEY", "")
     except Exception:
-        secret_key = ""
-
-    env_key = os.getenv("GROQ_API_KEY", "")
-    for candidate in (sidebar_key, secret_key, env_key):
-        if candidate and candidate.strip():
-            return candidate.strip()
-    return ""
+        secret_val = ""
+    return (secret_val or os.getenv("GROQ_API_KEY", "")).strip()
 
 
 def extract_uploaded_text(uploaded_files: list[Any]) -> str:
-    """Extract text from uploaded .txt, .md, .pdf, or .docx files."""
     chunks: list[str] = []
     for file in uploaded_files:
         name = file.name.lower()
@@ -294,8 +354,7 @@ def extract_uploaded_text(uploaded_files: list[Any]) -> str:
     return "\n\n".join(chunks).strip()
 
 
-def render_stage_grid(completed_stages: set[str], active_stage: str | None) -> None:
-    """Render animated 5-stage progress cards."""
+def render_stage_bar(completed_stages: set[str], active_stage: str | None) -> None:
     stage_defs = [
         ("planning", "1. Planning"),
         ("content", "2. Content"),
@@ -303,28 +362,28 @@ def render_stage_grid(completed_stages: set[str], active_stage: str | None) -> N
         ("review", "4. Review"),
         ("refinement", "5. Refinement"),
     ]
-    parts: list[str] = ['<div class="stage-grid">']
+    html_parts: list[str] = ['<div class="stages-row">']
     for key, label in stage_defs:
-        cls = "stage-card"
-        status = "Pending"
+        cls = "stage-box"
+        state_txt = "Pending"
         if key in completed_stages:
             cls += " done"
-            status = "Completed ✓"
+            state_txt = "Completed ✓"
         elif active_stage == key:
             cls += " active"
-            status = "Running..."
-        parts.append(
+            state_txt = "In Progress..."
+        html_parts.append(
             f'<div class="{cls}">'
-            f'<div class="stage-title">{label}</div>'
-            f'<div class="stage-sub">{status}</div>'
+            f'<div class="stage-name">{label}</div>'
+            f'<div class="stage-state">{state_txt}</div>'
             f"</div>"
         )
-    parts.append("</div>")
-    st.markdown("".join(parts), unsafe_allow_html=True)
+    html_parts.append("</div>")
+    st.markdown("".join(html_parts), unsafe_allow_html=True)
 
 
 # =====================================================================
-# Session State Initialization
+# Session State
 # =====================================================================
 
 if "study_state" not in st.session_state:
@@ -336,104 +395,112 @@ if "active_stage" not in st.session_state:
 
 
 # =====================================================================
-# Sidebar Configuration
+# Sidebar: Learner Profile, Plan Days & Daily Timings Only
 # =====================================================================
 
 with st.sidebar:
-    st.markdown("### 🔐 Groq API & Models")
-    sidebar_api_key = st.text_input(
-        "Groq API Key",
-        type="password",
-        placeholder="gsk_...",
-        help="Add GROQ_API_KEY in Streamlit Secrets or enter here.",
-    )
+    st.markdown("### 🎯 Study Plan & Timings")
 
-    primary_model = st.selectbox(
-        "Primary Model",
-        options=[DEFAULT_PRIMARY_MODEL, DEFAULT_FAST_MODEL],
-        index=0,
-    )
-    fallback_model = st.selectbox(
-        "Fallback Model",
-        options=[DEFAULT_FAST_MODEL, DEFAULT_PRIMARY_MODEL],
-        index=0,
-    )
-
-    st.markdown("### 🎯 Learner Settings")
     learner_level = st.selectbox(
         "Learner Level",
-        options=["Beginner", "Intermediate", "Advanced", "Exam Crunch"],
+        options=["Beginner", "Intermediate", "Advanced", "Exam Prep"],
         index=1,
     )
+
+    day_preset = st.selectbox(
+        "Plan Duration (Days)",
+        options=["1 Day Sprint", "3 Days", "5 Days", "7 Days", "14 Days", "Custom Days"],
+        index=2,
+    )
+    if day_preset == "Custom Days":
+        plan_days = st.number_input("Number of Days", min_value=1, max_value=60, value=6, step=1)
+    else:
+        plan_days = int(day_preset.split()[0])
+
+    time_preset = st.selectbox(
+        "Daily Study Timing",
+        options=[
+            "30 mins / day",
+            "45 mins / day",
+            "60 mins (1 hr) / day",
+            "90 mins (1.5 hrs) / day",
+            "120 mins (2 hrs) / day",
+            "Custom Minutes / day",
+        ],
+        index=2,
+    )
+    if time_preset == "Custom Minutes / day":
+        daily_minutes = st.number_input(
+            "Minutes per Day", min_value=15, max_value=600, value=75, step=15
+        )
+    else:
+        daily_minutes = int(time_preset.split()[0])
+
     study_goal = st.text_input(
         "Study Goal",
-        value="Master core concepts, key definitions, and practice questions",
+        value="Master key concepts, retain definitions & practice quiz",
     )
 
-    resolved_key = resolve_groq_api_key(sidebar_api_key)
-    if resolved_key:
-        st.success("Groq API Key Ready ✓")
-    else:
-        st.warning("Add GROQ_API_KEY in Secrets or above.")
+    st.markdown("---")
+    st.caption(f"Total Planned Time: **{plan_days * daily_minutes} mins** across **{plan_days} day(s)**.")
 
 
 # =====================================================================
-# Hero & Stage Tracker
+# Hero Banner & 5-Stage Tracker
 # =====================================================================
 
 st.markdown(
     """
-    <div class="hero-box">
-        <div class="hero-tag">5-STAGE AGENTIC STUDY WORKFLOW</div>
-        <div class="hero-heading">AuraStudy AI — Personalized Study Pack Studio</div>
-        <p class="hero-desc">
-            Transforms study notes, PDFs, or docs through <strong>Planning → Content → Assessment → Review → Refinement</strong> with Groq structured outputs.
+    <div class="hero-surface">
+        <div class="hero-orb"></div>
+        <div class="hero-chip">✨ 5-STAGE MULTI-AGENT STUDY WORKFLOW</div>
+        <div class="hero-title">AuraStudy AI — Personalized Study Pack Studio</div>
+        <p class="hero-subtitle">
+            Turn your notes, PDFs, or docs into a timed day-by-day study schedule, structured guide, flashcards, and quiz—refined automatically across five stages.
         </p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
-stage_placeholder = st.empty()
-with stage_placeholder.container():
-    render_stage_grid(st.session_state.completed_stages, st.session_state.active_stage)
+stage_slot = st.empty()
+with stage_slot.container():
+    render_stage_bar(st.session_state.completed_stages, st.session_state.active_stage)
 
 
 # =====================================================================
-# Inputs
+# Inputs: Notes + File Upload
 # =====================================================================
 
-left_col, right_col = st.columns([1.25, 1.0], gap="large")
+col_notes, col_files = st.columns([1.25, 1.0], gap="large")
 
-with left_col:
+with col_notes:
     st.markdown("### 📝 Paste Study Notes")
     raw_notes = st.text_area(
-        "Paste notes or lecture material",
-        height=230,
-        placeholder="Paste textbook notes, lecture summaries, or study material here...",
+        "Lecture notes, textbook excerpts, or bullet points",
+        height=225,
+        placeholder="Paste your study notes or chapter summary here...",
     )
 
-with right_col:
-    st.markdown("### 📂 Upload Study Files")
+with col_files:
+    st.markdown("### 📂 Upload Study Material")
     uploaded_files = st.file_uploader(
-        "Supported: PDF, DOCX, TXT, MD",
+        "Upload PDF, DOCX, TXT, or MD files",
         type=["pdf", "docx", "txt", "md"],
         accept_multiple_files=True,
     )
-    extracted_file_text = extract_uploaded_text(uploaded_files) if uploaded_files else ""
-    if extracted_file_text:
-        st.success(f"Loaded {len(extracted_file_text):,} characters from uploaded files.")
+    uploaded_text = extract_uploaded_text(uploaded_files) if uploaded_files else ""
+    if uploaded_text:
+        st.success(f"Extracted {len(uploaded_text):,} characters from uploaded files.")
 
-combined_source_text = "\n\n".join(
-    part for part in (raw_notes.strip(), extracted_file_text.strip()) if part
-)
+source_text = "\n\n".join(part for part in (raw_notes.strip(), uploaded_text.strip()) if part)
 
-if st.button("🚀 Generate Personalized Study Pack", use_container_width=True):
+if st.button("✨ Generate Personalized Study Pack", use_container_width=True):
     st.session_state.completed_stages = set()
     st.session_state.active_stage = "planning"
-    status_box = st.status("Running 5-stage workflow...", expanded=True)
+    status_box = st.status("Running 5-stage study pack workflow...", expanded=True)
 
-    def on_stage_update(stage_key: str, message: str, current_state: StudyPackState) -> None:
+    def handle_stage(stage_key: str, msg: str, current_state: StudyPackState) -> None:
         order = ["planning", "content", "assessment", "review", "refinement"]
         if stage_key in order:
             idx = order.index(stage_key)
@@ -443,22 +510,25 @@ if st.button("🚀 Generate Personalized Study Pack", use_container_width=True):
             st.session_state.completed_stages = set(order)
             st.session_state.active_stage = None
 
-        with stage_placeholder.container():
-            render_stage_grid(st.session_state.completed_stages, st.session_state.active_stage)
-        status_box.write(message)
+        with stage_slot.container():
+            render_stage_bar(st.session_state.completed_stages, st.session_state.active_stage)
+        status_box.write(msg)
 
     try:
+        api_key = get_groq_api_key()
         final_state = run_study_pack_workflow(
-            api_key=resolved_key,
-            source_text=combined_source_text,
+            api_key=api_key,
+            source_text=source_text,
             learner_level=learner_level,
             study_goal=study_goal,
-            primary_model=primary_model,
-            fallback_model=fallback_model,
-            on_stage_update=on_stage_update,
+            plan_days=int(plan_days),
+            daily_minutes=int(daily_minutes),
+            primary_model=DEFAULT_PRIMARY_MODEL,
+            fallback_model=DEFAULT_FAST_MODEL,
+            on_stage_update=handle_stage,
         )
         st.session_state.study_state = final_state
-        status_box.update(label="All 5 stages completed!", state="complete", expanded=False)
+        status_box.update(label="Study pack ready!", state="complete", expanded=False)
     except WorkflowError as err:
         st.session_state.active_stage = None
         status_box.update(label="Workflow error", state="error", expanded=True)
@@ -470,7 +540,7 @@ if st.button("🚀 Generate Personalized Study Pack", use_container_width=True):
 
 
 # =====================================================================
-# Generated Study Pack Viewer
+# Study Pack Output Viewer
 # =====================================================================
 
 state: StudyPackState | None = st.session_state.study_state
@@ -478,84 +548,90 @@ if state and state.final_pack:
     fp = state.final_pack
     st.markdown("---")
 
-    head_left, head_right = st.columns([2.5, 1.0])
-    with head_left:
+    top_l, top_r = st.columns([2.5, 1.0])
+    with top_l:
         st.markdown(f"## 📚 {fp.pack_title}")
-        st.markdown(f'<div class="content-card">{fp.executive_summary}</div>', unsafe_allow_html=True)
-    with head_right:
-        if state.review:
-            st.metric("Quality Score", f"{state.review.quality_score}/100")
+        st.markdown(f'<div class="light-card">{fp.executive_summary}</div>', unsafe_allow_html=True)
+    with top_r:
+        m1, m2 = st.columns(2)
+        with m1:
+            st.metric("Plan Duration", f"{state.plan_days}d")
+        with m2:
+            if state.review:
+                st.metric("Quality Score", f"{state.review.quality_score}/100")
         st.download_button(
-            label="⬇️ Download Markdown (.md)",
+            label="⬇️ Download Study Pack (.md)",
             data=render_study_pack_markdown(state),
             file_name="personalized_study_pack.md",
             mime="text/markdown",
             use_container_width=True,
         )
 
-    tab_guide, tab_cards, tab_quiz, tab_review = st.tabs(
-        ["📖 Plan & Guide", "🃏 Flashcards", "✍️ Quiz", "🔍 Review & Logs"]
+    tab_plan, tab_guide, tab_cards, tab_quiz, tab_review = st.tabs(
+        ["🗓️ Day & Time Plan", "📘 Study Guide", "🃏 Flashcards", "✍️ Quiz", "🔍 Review & Logs"]
     )
 
-    with tab_guide:
+    with tab_plan:
         if state.plan:
-            st.markdown("### 🗓️ Study Plan Modules")
-            for mod in state.plan.modules:
+            st.markdown(
+                f"### ⏱️ {state.plan.plan_days}-Day Schedule ({state.plan.daily_minutes} mins/day · {state.plan.total_planned_minutes} mins total)"
+            )
+            for slot in state.plan.schedule:
                 st.markdown(
-                    f'<div class="content-card">'
-                    f"<strong>{mod.title}</strong> · <span>{mod.priority}</span> · "
-                    f"<span>~{mod.estimated_minutes} min</span><br/>"
-                    f"<span>{mod.objective}</span>"
+                    f'<div class="light-card">'
+                    f'<span class="badge-pill">{slot.day_label}</span>'
+                    f'<span class="badge-time">🕒 {slot.time_slot} ({slot.allocated_minutes} min)</span>'
+                    f'<span class="badge-pill">{slot.priority}</span>'
+                    f'<div style="margin-top:0.55rem;font-weight:700;color:#0f172a;">{slot.focus_topic}</div>'
+                    f'<div style="color:#334155;margin-top:0.2rem;">{slot.study_activity}</div>'
                     f"</div>",
                     unsafe_allow_html=True,
                 )
 
-        st.markdown("### 📘 Study Guide Sections")
+    with tab_guide:
         for sec in fp.sections:
-            with st.expander(sec.heading, expanded=True):
+            with st.expander(f"{sec.heading}  —  {sec.recommended_window}", expanded=True):
                 st.write(sec.explanation)
                 st.markdown("**Key Takeaways:**")
                 for tip in sec.key_takeaways:
                     st.markdown(f"- {tip}")
 
         st.markdown("### ✅ Revision Checklist")
-        for idx, item in enumerate(fp.revision_checklist):
-            st.checkbox(item, key=f"chk_{idx}_{hash(item)}")
+        for idx, chk in enumerate(fp.revision_checklist):
+            st.checkbox(chk, key=f"rev_chk_{idx}")
 
     with tab_cards:
-        st.markdown("### 🃏 Active Recall Flashcards")
         for idx, card in enumerate(fp.flashcards, start=1):
             st.markdown(
-                f'<div class="content-card">'
-                f'<div class="card-front">Card {idx} [{card.topic}]: {card.front}</div>'
-                f'<div class="card-back">{card.back}</div>'
+                f'<div class="light-card">'
+                f'<div class="fc-question">Card {idx} · {card.topic}: {card.front}</div>'
+                f'<div class="fc-answer">{card.back}</div>'
                 f"</div>",
                 unsafe_allow_html=True,
             )
 
     with tab_quiz:
-        st.markdown("### ✍️ Practice Quiz")
         score = 0
         for idx, q in enumerate(fp.quiz, start=1):
             st.markdown(f"**Q{idx} ({q.topic}):** {q.question}")
-            ans = st.radio(
-                f"Choose option for Q{idx}:",
+            picked = st.radio(
+                f"Select answer for Q{idx}:",
                 options=q.options,
-                key=f"q_radio_{idx}",
+                key=f"quiz_ans_{idx}",
                 label_visibility="collapsed",
             )
-            if ans:
-                if ans == q.correct_option:
+            if picked:
+                if picked == q.correct_option:
                     score += 1
                     st.success(f"Correct! {q.explanation}")
                 else:
                     st.error(f"Correct Answer: {q.correct_option} — {q.explanation}")
             st.markdown("---")
-        st.info(f"Score: **{score} / {len(fp.quiz)}**")
+        st.info(f"Your Quiz Score: **{score} / {len(fp.quiz)}**")
 
     with tab_review:
         if state.review:
-            st.markdown("### 🔎 Review Report")
+            st.markdown("### 🔎 Quality Review Report")
             st.markdown("**Strengths:**")
             for s in state.review.strengths:
                 st.markdown(f"- {s}")
@@ -567,6 +643,6 @@ if state and state.final_pack:
             for r in state.review.refinement_instructions:
                 st.markdown(f"- {r}")
 
-        st.markdown("### ⚙️ Stage Logs")
-        for entry in state.stage_logs:
-            st.markdown(f"- {entry}")
+        st.markdown("### ⚙️ Pipeline Logs")
+        for log in state.stage_logs:
+            st.markdown(f"- {log}")
