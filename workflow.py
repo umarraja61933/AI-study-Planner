@@ -1,0 +1,470 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any, Callable, Literal, TypeVar
+
+from groq import Groq
+from pydantic import BaseModel, Field, ValidationError
+
+T = TypeVar("T", bound=BaseModel)
+
+# Active Groq models supporting structured JSON outputs in 2026
+DEFAULT_PRIMARY_MODEL = "openai/gpt-oss-120b"
+DEFAULT_FAST_MODEL = "openai/gpt-oss-20b"
+STRICT_JSON_MODELS = {"openai/gpt-oss-120b", "openai/gpt-oss-20b"}
+
+
+class WorkflowError(Exception):
+    """Raised when a workflow stage fails after retries and fallback."""
+
+
+# =====================================================================
+# Stage Schemas (Pydantic)
+# =====================================================================
+
+class TopicModule(BaseModel):
+    title: str = Field(..., min_length=2)
+    objective: str = Field(..., min_length=5)
+    estimated_minutes: int = Field(..., ge=5, le=180)
+    priority: Literal["High", "Medium", "Foundational"]
+
+
+class StudyPlan(BaseModel):
+    subject: str
+    learner_level: str
+    study_goal: str
+    total_minutes: int = Field(..., ge=10)
+    modules: list[TopicModule] = Field(..., min_length=1)
+
+
+class GuideSection(BaseModel):
+    heading: str
+    explanation: str
+    key_takeaways: list[str] = Field(..., min_length=1)
+
+
+class Flashcard(BaseModel):
+    topic: str
+    front: str
+    back: str
+
+
+class DraftContent(BaseModel):
+    overview: str
+    sections: list[GuideSection] = Field(..., min_length=1)
+    flashcards: list[Flashcard] = Field(..., min_length=1)
+
+
+class QuizQuestion(BaseModel):
+    topic: str
+    question: str
+    options: list[str] = Field(..., min_length=4, max_length=4)
+    correct_option: str
+    explanation: str
+
+
+class AssessmentPack(BaseModel):
+    questions: list[QuizQuestion] = Field(..., min_length=1)
+
+
+class ReviewReport(BaseModel):
+    quality_score: int = Field(..., ge=1, le=100)
+    strengths: list[str] = Field(..., min_length=1)
+    gaps_or_issues: list[str]
+    refinement_instructions: list[str] = Field(..., min_length=1)
+
+
+class FinalStudyPack(BaseModel):
+    pack_title: str
+    executive_summary: str
+    sections: list[GuideSection] = Field(..., min_length=1)
+    flashcards: list[Flashcard] = Field(..., min_length=1)
+    quiz: list[QuizQuestion] = Field(..., min_length=1)
+    revision_checklist: list[str] = Field(..., min_length=1)
+
+
+class StudyPackState(BaseModel):
+    source_text: str
+    learner_level: str = "Intermediate"
+    study_goal: str = "Exam Preparation & Concept Mastery"
+    plan: StudyPlan | None = None
+    draft_content: DraftContent | None = None
+    assessment: AssessmentPack | None = None
+    review: ReviewReport | None = None
+    final_pack: FinalStudyPack | None = None
+    stage_logs: list[str] = Field(default_factory=list)
+
+
+# =====================================================================
+# JSON & Schema Helpers
+# =====================================================================
+
+def _extract_json_block(raw_text: str) -> str:
+    """Extract JSON string from raw model output if wrapped in markdown fences."""
+    cleaned = raw_text.strip()
+    fence_match = re.search(r"```(?:json)?\s*([\s\S]*?)```", cleaned, re.IGNORECASE)
+    if fence_match:
+        return fence_match.group(1).strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return cleaned[start : end + 1]
+    return cleaned
+
+
+def _enforce_strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Ensure every object node in JSON Schema has required keys and additionalProperties=False."""
+    node = dict(schema)
+    if "$defs" in node and isinstance(node["$defs"], dict):
+        node["$defs"] = {
+            k: _enforce_strict_json_schema(v) for k, v in node["$defs"].items()
+        }
+    if "properties" in node and isinstance(node["properties"], dict):
+        props = {
+            k: _enforce_strict_json_schema(v) for k, v in node["properties"].items()
+        }
+        node["properties"] = props
+        node["required"] = list(props.keys())
+        node["additionalProperties"] = False
+    if "items" in node and isinstance(node["items"], dict):
+        node["items"] = _enforce_strict_json_schema(node["items"])
+    return node
+
+
+# =====================================================================
+# Groq Structured Runner with Retries & Fallback
+# =====================================================================
+
+def call_structured_groq(
+    client: Groq,
+    schema_cls: type[T],
+    system_prompt: str,
+    user_prompt: str,
+    primary_model: str = DEFAULT_PRIMARY_MODEL,
+    fallback_model: str = DEFAULT_FAST_MODEL,
+    max_retries: int = 2,
+) -> T:
+    """Call Groq with JSON schema validation, automatic retries, and model fallback."""
+    models_to_try = [primary_model]
+    if fallback_model and fallback_model != primary_model:
+        models_to_try.append(fallback_model)
+
+    strict_schema = _enforce_strict_json_schema(schema_cls.model_json_schema())
+    last_error: Exception | None = None
+
+    for model_name in models_to_try:
+        use_strict = model_name in STRICT_JSON_MODELS
+        response_format: dict[str, Any] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": schema_cls.__name__,
+                "strict": use_strict,
+                "schema": strict_schema,
+            },
+        }
+
+        for attempt in range(max_retries + 1):
+            try:
+                completion = client.chat.completions.create(
+                    model=model_name,
+                    temperature=0.25,
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    response_format=response_format,
+                )
+                content = completion.choices[0].message.content or ""
+                json_str = _extract_json_block(content)
+                return schema_cls.model_validate_json(json_str)
+            except (ValidationError, json.JSONDecodeError, Exception) as exc:
+                last_error = exc
+                if attempt < max_retries:
+                    time.sleep(0.8 * (attempt + 1))
+
+    raise WorkflowError(
+        f"Failed generating {schema_cls.__name__} across models {models_to_try}: {last_error}"
+    )
+
+
+# =====================================================================
+# 5-Stage Study Pack Workflow
+# =====================================================================
+
+def run_planning_stage(
+    client: Groq,
+    state: StudyPackState,
+    primary_model: str,
+    fallback_model: str,
+) -> StudyPlan:
+    system_prompt = (
+        "You are an instructional planner. Break study material into a clear, "
+        "time-boxed study plan tailored to the learner's level and goal. "
+        "Stay strictly faithful to the provided notes."
+    )
+    user_prompt = (
+        f"Learner Level: {state.learner_level}\n"
+        f"Study Goal: {state.study_goal}\n\n"
+        f"STUDY NOTES:\n{state.source_text[:28000]}"
+    )
+    plan = call_structured_groq(
+        client=client,
+        schema_cls=StudyPlan,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        primary_model=primary_model,
+        fallback_model=fallback_model,
+    )
+    state.plan = plan
+    state.stage_logs.append(f"Planning complete: {len(plan.modules)} modules planned.")
+    return plan
+
+
+def run_content_creation_stage(
+    client: Groq,
+    state: StudyPackState,
+    primary_model: str,
+    fallback_model: str,
+) -> DraftContent:
+    if not state.plan:
+        raise WorkflowError("Planning stage output is missing.")
+
+    system_prompt = (
+        "You are an expert academic tutor. Create structured study guide sections "
+        "and active-recall flashcards based on the StudyPlan and source notes. "
+        "Keep explanations crisp, accurate, and grounded in the source text."
+    )
+    user_prompt = (
+        f"STUDY PLAN:\n{state.plan.model_dump_json(indent=2)}\n\n"
+        f"SOURCE NOTES:\n{state.source_text[:28000]}"
+    )
+    draft = call_structured_groq(
+        client=client,
+        schema_cls=DraftContent,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        primary_model=primary_model,
+        fallback_model=fallback_model,
+    )
+    state.draft_content = draft
+    state.stage_logs.append(
+        f"Content Creation complete: {len(draft.sections)} sections, {len(draft.flashcards)} flashcards."
+    )
+    return draft
+
+
+def run_assessment_stage(
+    client: Groq,
+    state: StudyPackState,
+    primary_model: str,
+    fallback_model: str,
+) -> AssessmentPack:
+    if not state.plan or not state.draft_content:
+        raise WorkflowError("Plan or draft content missing before assessment.")
+
+    system_prompt = (
+        "You are an assessment designer. Create challenging, fair multiple-choice "
+        "questions with 4 distinct options, exact correct_option matching one option, "
+        "and clear explanations grounded in the study material."
+    )
+    user_prompt = (
+        f"STUDY PLAN:\n{state.plan.model_dump_json(indent=2)}\n\n"
+        f"DRAFT STUDY GUIDE:\n{state.draft_content.model_dump_json(indent=2)}"
+    )
+    assessment = call_structured_groq(
+        client=client,
+        schema_cls=AssessmentPack,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        primary_model=primary_model,
+        fallback_model=fallback_model,
+    )
+    state.assessment = assessment
+    state.stage_logs.append(
+        f"Assessment complete: {len(assessment.questions)} quiz questions created."
+    )
+    return assessment
+
+
+def run_review_stage(
+    client: Groq,
+    state: StudyPackState,
+    primary_model: str,
+    fallback_model: str,
+) -> ReviewReport:
+    if not state.plan or not state.draft_content or not state.assessment:
+        raise WorkflowError("Earlier stage outputs missing before review.")
+
+    system_prompt = (
+        "You are a strict academic quality reviewer. Audit the draft study guide, "
+        "flashcards, and quiz against the learner level, study goal, and source notes. "
+        "Identify factual gaps, unclear explanations, or weak quiz distractors."
+    )
+    user_prompt = (
+        f"Learner Level: {state.learner_level} | Goal: {state.study_goal}\n\n"
+        f"SOURCE NOTES (excerpt):\n{state.source_text[:18000]}\n\n"
+        f"DRAFT CONTENT:\n{state.draft_content.model_dump_json(indent=2)}\n\n"
+        f"ASSESSMENT:\n{state.assessment.model_dump_json(indent=2)}"
+    )
+    review = call_structured_groq(
+        client=client,
+        schema_cls=ReviewReport,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        primary_model=primary_model,
+        fallback_model=fallback_model,
+    )
+    state.review = review
+    state.stage_logs.append(
+        f"Review complete: Quality score {review.quality_score}/100."
+    )
+    return review
+
+
+def run_refinement_stage(
+    client: Groq,
+    state: StudyPackState,
+    primary_model: str,
+    fallback_model: str,
+) -> FinalStudyPack:
+    if not state.draft_content or not state.assessment or not state.review:
+        raise WorkflowError("Missing prior outputs needed for refinement.")
+
+    system_prompt = (
+        "You are a senior curriculum editor. Resolve every item in gaps_or_issues and "
+        "apply refinement_instructions to produce a polished, high-retention FinalStudyPack. "
+        "Ensure every quiz correct_option appears verbatim in its options list."
+    )
+    user_prompt = (
+        f"REVIEW REPORT:\n{state.review.model_dump_json(indent=2)}\n\n"
+        f"DRAFT CONTENT:\n{state.draft_content.model_dump_json(indent=2)}\n\n"
+        f"ASSESSMENT:\n{state.assessment.model_dump_json(indent=2)}"
+    )
+    final_pack = call_structured_groq(
+        client=client,
+        schema_cls=FinalStudyPack,
+        system_prompt=system_prompt,
+        user_prompt=user_prompt,
+        primary_model=primary_model,
+        fallback_model=fallback_model,
+    )
+
+    # Guardrail: normalize correct_option if slightly mismatched in whitespace/casing
+    for q in final_pack.quiz:
+        if q.correct_option not in q.options:
+            matched = next(
+                (opt for opt in q.options if opt.strip().lower() == q.correct_option.strip().lower()),
+                None,
+            )
+            q.correct_option = matched if matched else q.options[0]
+
+    state.final_pack = final_pack
+    state.stage_logs.append("Refinement complete: Final study pack ready.")
+    return final_pack
+
+
+def run_study_pack_workflow(
+    api_key: str,
+    source_text: str,
+    learner_level: str = "Intermediate",
+    study_goal: str = "Exam Preparation & Concept Mastery",
+    primary_model: str = DEFAULT_PRIMARY_MODEL,
+    fallback_model: str = DEFAULT_FAST_MODEL,
+    on_stage_update: Callable[[str, str, StudyPackState], None] | None = None,
+) -> StudyPackState:
+    """Execute all 5 workflow stages in sequence with context passing and error handling."""
+    if not api_key or not api_key.strip():
+        raise WorkflowError("Groq API key is missing. Add GROQ_API_KEY in secrets or sidebar.")
+    if not source_text or len(source_text.strip()) < 30:
+        raise WorkflowError("Please provide at least 30 characters of study material.")
+
+    client = Groq(api_key=api_key.strip())
+    state = StudyPackState(
+        source_text=source_text.strip(),
+        learner_level=learner_level,
+        study_goal=study_goal,
+    )
+
+    stages: list[tuple[str, str, Callable[[Groq, StudyPackState, str, str], Any]]] = [
+        ("planning", "1. Planning Study Modules", run_planning_stage),
+        ("content", "2. Creating Guide & Flashcards", run_content_creation_stage),
+        ("assessment", "3. Building Quiz Assessment", run_assessment_stage),
+        ("review", "4. Reviewing Quality & Accuracy", run_review_stage),
+        ("refinement", "5. Refining Final Study Pack", run_refinement_stage),
+    ]
+
+    for stage_key, stage_label, stage_fn in stages:
+        if on_stage_update:
+            on_stage_update(stage_key, f"Running: {stage_label}", state)
+        try:
+            stage_fn(client, state, primary_model, fallback_model)
+        except WorkflowError:
+            raise
+        except Exception as exc:
+            raise WorkflowError(f"Error during '{stage_label}': {exc}") from exc
+
+    if on_stage_update:
+        on_stage_update("complete", "All 5 stages completed", state)
+
+    return state
+
+
+def render_study_pack_markdown(state: StudyPackState) -> str:
+    """Render the completed study pack and pipeline summary into downloadable Markdown."""
+    if not state.final_pack:
+        return ""
+
+    fp = state.final_pack
+    lines: list[str] = [
+        f"# {fp.pack_title}",
+        "",
+        f"**Learner Level:** {state.learner_level} | **Goal:** {state.study_goal}",
+        "",
+        "## Executive Summary",
+        fp.executive_summary,
+        "",
+    ]
+
+    if state.plan:
+        lines.extend(["## Study Plan", ""])
+        for mod in state.plan.modules:
+            lines.append(
+                f"- **{mod.title}** ({mod.priority}, ~{mod.estimated_minutes} min): {mod.objective}"
+            )
+        lines.append("")
+
+    lines.extend(["## Study Guide", ""])
+    for sec in fp.sections:
+        lines.extend([f"### {sec.heading}", sec.explanation, ""])
+        for tip in sec.key_takeaways:
+            lines.append(f"- {tip}")
+        lines.append("")
+
+    lines.extend(["## Flashcards", ""])
+    for idx, card in enumerate(fp.flashcards, start=1):
+        lines.extend([
+            f"### Card {idx} — {card.topic}",
+            f"- **Front:** {card.front}",
+            f"- **Back:** {card.back}",
+            "",
+        ])
+
+    lines.extend(["## Practice Quiz", ""])
+    for idx, q in enumerate(fp.quiz, start=1):
+        lines.extend([f"### Q{idx}. {q.question}", ""])
+        for opt in q.options:
+            lines.append(f"- {opt}")
+        lines.extend([
+            "",
+            f"**Answer:** {q.correct_option}",
+            f"**Explanation:** {q.explanation}",
+            "",
+        ])
+
+    lines.extend(["## Revision Checklist", ""])
+    for item in fp.revision_checklist:
+        lines.append(f"- [ ] {item}")
+
+    return "\n".join(lines).strip()
