@@ -4,6 +4,7 @@ import json
 import re
 import time
 from typing import Any, Callable, Literal, TypeVar
+from urllib.parse import quote_plus
 
 from groq import Groq
 from pydantic import BaseModel, Field, ValidationError
@@ -20,7 +21,7 @@ class WorkflowError(Exception):
 
 
 # =====================================================================
-# Stage Schemas (Pydantic) — Includes Day-by-Day & Timing Schedule
+# Stage Schemas (Pydantic)
 # =====================================================================
 
 class DayScheduleItem(BaseModel):
@@ -48,6 +49,8 @@ class GuideSection(BaseModel):
     recommended_window: str
     explanation: str
     key_takeaways: list[str] = Field(..., min_length=1)
+    video_search_url: str = ""
+    reading_search_url: str = ""
 
 
 class Flashcard(BaseModel):
@@ -105,7 +108,7 @@ class StudyPackState(BaseModel):
 
 
 # =====================================================================
-# JSON & Schema Helpers
+# JSON, Schema & Link Helpers
 # =====================================================================
 
 def _extract_json_block(raw_text: str) -> str:
@@ -136,6 +139,44 @@ def _enforce_strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
     if "items" in node and isinstance(node["items"], dict):
         node["items"] = _enforce_strict_json_schema(node["items"])
     return node
+
+
+def _strip_fake_urls(text: str) -> str:
+    """Remove invented or dummy URLs from model text so only real resource links are used."""
+    cleaned = re.sub(r"\[([^\]]+)\]\(https?://[^\s)]+\)", r"\1", text)
+    cleaned = re.sub(r"https?://\S+", "", cleaned)
+    return re.sub(r"\s{2,}", " ", cleaned).strip()
+
+
+def build_topic_video_url(topic: str, subject: str = "", level: str = "") -> str:
+    query = " ".join(part.strip() for part in (topic, subject, level, "tutorial lecture") if part and part.strip())
+    return f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+
+
+def build_topic_reading_url(topic: str, subject: str = "", level: str = "") -> str:
+    query = " ".join(part.strip() for part in (topic, subject, level, "study guide notes explanation") if part and part.strip())
+    return f"https://www.google.com/search?q={quote_plus(query)}"
+
+
+def _attach_real_section_links(sections: list[GuideSection], state: StudyPackState) -> list[GuideSection]:
+    subject = state.plan.subject if state.plan else ""
+    level = state.learner_level
+    enriched: list[GuideSection] = []
+    for sec in sections:
+        clean_heading = _strip_fake_urls(sec.heading) or sec.heading
+        clean_explanation = _strip_fake_urls(sec.explanation) or sec.explanation
+        clean_takeaways = [_strip_fake_urls(t) or t for t in sec.key_takeaways]
+        enriched.append(
+            GuideSection(
+                heading=clean_heading,
+                recommended_window=sec.recommended_window,
+                explanation=clean_explanation,
+                key_takeaways=clean_takeaways,
+                video_search_url=build_topic_video_url(clean_heading, subject, level),
+                reading_search_url=build_topic_reading_url(clean_heading, subject, level),
+            )
+        )
+    return enriched
 
 
 # =====================================================================
@@ -209,7 +250,7 @@ def run_planning_stage(
         "You are an expert study scheduler and instructional planner. "
         "Create a realistic day-by-day study schedule with exact time slots and minute "
         "allocations matching the requested number of days and daily study minutes. "
-        "Keep descriptions concise and grounded in the provided study notes."
+        "Do NOT invent or write any URLs or links. Ground topics in the provided notes."
     )
     user_prompt = (
         f"Learner Level: {state.learner_level}\n"
@@ -245,9 +286,10 @@ def run_content_creation_stage(
         raise WorkflowError("Planning stage output is missing.")
 
     system_prompt = (
-        "You are an academic tutor. Write concise, high-clarity study guide sections "
+        "You are an academic tutor. Write clear, structured study guide sections "
         "(including recommended study day/window) and active-recall flashcards "
-        "aligned with the StudyPlan and grounded in the source text."
+        "aligned with the StudyPlan and grounded in the source text. "
+        "Do NOT invent any URLs or placeholder links in text."
     )
     user_prompt = (
         f"STUDY PLAN:\n{state.plan.model_dump_json()}\n\n"
@@ -262,6 +304,8 @@ def run_content_creation_stage(
         fallback_model=fallback_model,
         max_completion_tokens=8192,
     )
+    draft.overview = _strip_fake_urls(draft.overview)
+    draft.sections = _attach_real_section_links(draft.sections, state)
     state.draft_content = draft
     state.stage_logs.append(
         f"Content Creation complete: {len(draft.sections)} sections, {len(draft.flashcards)} flashcards."
@@ -280,7 +324,8 @@ def run_assessment_stage(
 
     system_prompt = (
         "You are an assessment specialist. Create clear multiple-choice questions "
-        "with 4 options, exact correct_option matching one option, and concise explanations."
+        "with 4 options, exact correct_option matching one option, and concise explanations. "
+        "Do NOT include any URLs or links."
     )
     user_prompt = (
         f"STUDY PLAN:\n{state.plan.model_dump_json()}\n\n"
@@ -314,7 +359,7 @@ def run_review_stage(
     system_prompt = (
         "You are a strict curriculum quality reviewer. Audit the schedule timing feasibility, "
         "study guide clarity, flashcards, and quiz accuracy against the source notes and learner level. "
-        "Keep bullet items crisp and actionable."
+        "Do NOT suggest dummy or fake URLs."
     )
     user_prompt = (
         f"Learner Level: {state.learner_level} | Goal: {state.study_goal}\n"
@@ -348,8 +393,8 @@ def _build_fallback_final_pack(state: StudyPackState) -> FinalStudyPack:
 
     return FinalStudyPack(
         pack_title=f"{subject} — {state.plan_days}-Day Study Pack",
-        executive_summary=state.draft_content.overview,
-        sections=state.draft_content.sections,
+        executive_summary=_strip_fake_urls(state.draft_content.overview),
+        sections=_attach_real_section_links(state.draft_content.sections, state),
         flashcards=state.draft_content.flashcards,
         quiz=state.assessment.questions,
         revision_checklist=checklist,
@@ -367,8 +412,8 @@ def run_refinement_stage(
 
     system_prompt = (
         "You are a senior curriculum editor. Produce a concise, high-retention FinalStudyPack "
-        "applying the review instructions. Keep wording crisp (avoid overly long paragraphs) "
-        "so all fields fit cleanly, and ensure every quiz correct_option matches an option verbatim."
+        "applying the review instructions. Do NOT invent any URLs in text; keep wording crisp "
+        "and ensure every quiz correct_option matches an option verbatim."
     )
     user_prompt = (
         f"REVIEW REPORT:\n{state.review.model_dump_json()}\n\n"
@@ -387,10 +432,12 @@ def run_refinement_stage(
             max_retries=1,
             max_completion_tokens=8192,
         )
-        log_msg = "Refinement complete: Final study pack polished."
+        final_pack.executive_summary = _strip_fake_urls(final_pack.executive_summary)
+        final_pack.sections = _attach_real_section_links(final_pack.sections, state)
+        log_msg = "Refinement complete: Final study pack polished with topic resource links."
     except WorkflowError:
         final_pack = _build_fallback_final_pack(state)
-        log_msg = "Refinement complete: Assembled verified study pack from stages 1-4."
+        log_msg = "Refinement complete: Assembled verified study pack with topic resource links."
 
     for q in final_pack.quiz:
         if q.correct_option not in q.options:
@@ -487,6 +534,14 @@ def render_study_pack_markdown(state: StudyPackState) -> str:
         ])
         for tip in sec.key_takeaways:
             lines.append(f"- {tip}")
+        if sec.video_search_url or sec.reading_search_url:
+            lines.append("")
+            link_parts: list[str] = []
+            if sec.video_search_url:
+                link_parts.append(f"[🎥 Watch Topic Videos]({sec.video_search_url})")
+            if sec.reading_search_url:
+                link_parts.append(f"[📚 Explore Topic Notes & Guides]({sec.reading_search_url})")
+            lines.append("**Topic Resources:** " + " · ".join(link_parts))
         lines.append("")
 
     lines.extend(["## Flashcards", ""])
