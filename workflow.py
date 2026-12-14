@@ -142,23 +142,32 @@ def _enforce_strict_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 def _strip_fake_urls(text: str) -> str:
-    """Remove invented or dummy URLs from model text so only real resource links are used."""
     cleaned = re.sub(r"\[([^\]]+)\]\(https?://[^\s)]+\)", r"\1", text)
     cleaned = re.sub(r"https?://\S+", "", cleaned)
     return re.sub(r"\s{2,}", " ", cleaned).strip()
 
 
 def build_topic_video_url(topic: str, subject: str = "", level: str = "") -> str:
-    query = " ".join(part.strip() for part in (topic, subject, level, "tutorial lecture") if part and part.strip())
+    query = " ".join(
+        part.strip()
+        for part in (topic, subject, level, "tutorial lecture")
+        if part and part.strip()
+    )
     return f"https://www.youtube.com/results?search_query={quote_plus(query)}"
 
 
 def build_topic_reading_url(topic: str, subject: str = "", level: str = "") -> str:
-    query = " ".join(part.strip() for part in (topic, subject, level, "study guide notes explanation") if part and part.strip())
+    query = " ".join(
+        part.strip()
+        for part in (topic, subject, level, "study guide notes explanation")
+        if part and part.strip()
+    )
     return f"https://www.google.com/search?q={quote_plus(query)}"
 
 
-def _attach_real_section_links(sections: list[GuideSection], state: StudyPackState) -> list[GuideSection]:
+def _attach_real_section_links(
+    sections: list[GuideSection], state: StudyPackState
+) -> list[GuideSection]:
     subject = state.plan.subject if state.plan else ""
     level = state.learner_level
     enriched: list[GuideSection] = []
