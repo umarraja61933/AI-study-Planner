@@ -3,24 +3,38 @@ from __future__ import annotations
 import io
 import os
 from typing import Any
+from urllib.parse import quote_plus
 
 import streamlit as st
 from dotenv import load_dotenv
 from pypdf import PdfReader
 from docx import Document
 
-from workflow import (
-    DEFAULT_FAST_MODEL,
-    DEFAULT_PRIMARY_MODEL,
-    StudyPackState,
-    WorkflowError,
-    build_topic_reading_url,
-    build_topic_video_url,
-    render_study_pack_markdown,
-    run_study_pack_workflow,
-)
+import workflow as wf
 
 load_dotenv()
+
+DEFAULT_PRIMARY_MODEL = getattr(wf, "DEFAULT_PRIMARY_MODEL", "openai/gpt-oss-120b")
+DEFAULT_FAST_MODEL = getattr(wf, "DEFAULT_FAST_MODEL", "openai/gpt-oss-20b")
+StudyPackState = wf.StudyPackState
+WorkflowError = wf.WorkflowError
+render_study_pack_markdown = wf.render_study_pack_markdown
+run_study_pack_workflow = wf.run_study_pack_workflow
+
+
+def _fallback_video_url(topic: str, subject: str = "", level: str = "") -> str:
+    query = " ".join(p.strip() for p in (topic, subject, level, "tutorial lecture") if p and p.strip())
+    return f"https://www.youtube.com/results?search_query={quote_plus(query)}"
+
+
+def _fallback_reading_url(topic: str, subject: str = "", level: str = "") -> str:
+    query = " ".join(p.strip() for p in (topic, subject, level, "study guide notes explanation") if p and p.strip())
+    return f"https://www.google.com/search?q={quote_plus(query)}"
+
+
+build_topic_video_url = getattr(wf, "build_topic_video_url", _fallback_video_url)
+build_topic_reading_url = getattr(wf, "build_topic_reading_url", _fallback_reading_url)
+
 
 st.set_page_config(
     page_title="AuraStudy AI — Smart Study Schedule & Pack Studio",
@@ -617,10 +631,10 @@ if state and state.final_pack:
 
     with tab_guide:
         for sec in fp.sections:
-            vid_url = sec.video_search_url or build_topic_video_url(
+            vid_url = getattr(sec, "video_search_url", "") or build_topic_video_url(
                 sec.heading, subject_name, state.learner_level
             )
-            read_url = sec.reading_search_url or build_topic_reading_url(
+            read_url = getattr(sec, "reading_search_url", "") or build_topic_reading_url(
                 sec.heading, subject_name, state.learner_level
             )
             with st.expander(f"{sec.heading}  —  {sec.recommended_window}", expanded=True):
