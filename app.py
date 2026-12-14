@@ -14,6 +14,8 @@ from workflow import (
     DEFAULT_PRIMARY_MODEL,
     StudyPackState,
     WorkflowError,
+    build_topic_reading_url,
+    build_topic_video_url,
     render_study_pack_markdown,
     run_study_pack_workflow,
 )
@@ -50,7 +52,6 @@ CUSTOM_CSS = """
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* Light, airy background with subtle pastel gradient */
 .stApp {
   background: linear-gradient(135deg, #fdfbff 0%, #f3f6ff 48%, #fff8f2 100%);
   background-size: 240% 240%;
@@ -58,7 +59,6 @@ CUSTOM_CSS = """
   color: #1e293b;
 }
 
-/* Clean light sidebar (no API key or model pickers exposed) */
 [data-testid="stSidebar"] {
   background: linear-gradient(180deg, #ffffff 0%, #f6f8ff 100%) !important;
   border-right: 1px solid #e2e8f0 !important;
@@ -73,7 +73,6 @@ CUSTOM_CSS = """
   color: #1e293b !important;
 }
 
-/* Main text & headings with crisp dark contrast */
 .stApp h1, .stApp h2, .stApp h3, .stApp h4 {
   color: #0f172a !important;
   font-weight: 700;
@@ -83,7 +82,6 @@ CUSTOM_CSS = """
   color: #1e293b !important;
 }
 
-/* Light crisp inputs & selects */
 .stApp textarea,
 .stApp input[type="text"],
 .stApp input[type="number"] {
@@ -115,7 +113,6 @@ ul[role="listbox"] li {
   color: #0f172a !important;
 }
 
-/* Light file dropzone */
 [data-testid="stFileUploaderDropzone"] {
   background: linear-gradient(135deg, #ffffff 0%, #f5f3ff 100%) !important;
   border: 2px dashed #8b5cf6 !important;
@@ -141,7 +138,6 @@ ul[role="listbox"] li {
   font-weight: 600 !important;
 }
 
-/* Hero Banner with vibrant light-surface gradient & floating orb */
 .hero-surface {
   position: relative;
   overflow: hidden;
@@ -193,7 +189,6 @@ ul[role="listbox"] li {
   max-width: 820px;
 }
 
-/* 5-Stage Progress Strip */
 .stages-row {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -241,7 +236,6 @@ ul[role="listbox"] li {
   margin-top: 0.2rem;
 }
 
-/* Light Cards for Schedule, Flashcards & Summaries */
 .light-card {
   background-color: #ffffff;
   border: 1.5px solid #e2e8f0;
@@ -292,7 +286,40 @@ ul[role="listbox"] li {
   font-size: 0.95rem;
 }
 
-/* Primary Action Buttons */
+.resource-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.res-link-btn {
+  display: inline-block;
+  text-decoration: none !important;
+  font-size: 0.84rem;
+  font-weight: 700;
+  padding: 0.42rem 0.85rem;
+  border-radius: 10px;
+  transition: transform 0.15s ease, filter 0.2s ease;
+}
+
+.res-link-btn:hover {
+  transform: translateY(-1px);
+  filter: brightness(0.97);
+}
+
+.res-video {
+  background: #fef2f2;
+  color: #b91c1c !important;
+  border: 1px solid #fecaca;
+}
+
+.res-reading {
+  background: #eef2ff;
+  color: #3730a3 !important;
+  border: 1px solid #c7d2fe;
+}
+
 .stButton > button,
 .stDownloadButton > button {
   background: linear-gradient(90deg, #7c3aed 0%, #db2777 100%) !important;
@@ -328,7 +355,6 @@ st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
 # =====================================================================
 
 def get_groq_api_key() -> str:
-    """Read GROQ_API_KEY strictly from Streamlit secrets or environment."""
     try:
         secret_val = st.secrets.get("GROQ_API_KEY", "")
     except Exception:
@@ -546,6 +572,7 @@ if st.button("✨ Generate Personalized Study Pack", use_container_width=True):
 state: StudyPackState | None = st.session_state.study_state
 if state and state.final_pack:
     fp = state.final_pack
+    subject_name = state.plan.subject if state.plan else ""
     st.markdown("---")
 
     top_l, top_r = st.columns([2.5, 1.0])
@@ -590,11 +617,24 @@ if state and state.final_pack:
 
     with tab_guide:
         for sec in fp.sections:
+            vid_url = sec.video_search_url or build_topic_video_url(
+                sec.heading, subject_name, state.learner_level
+            )
+            read_url = sec.reading_search_url or build_topic_reading_url(
+                sec.heading, subject_name, state.learner_level
+            )
             with st.expander(f"{sec.heading}  —  {sec.recommended_window}", expanded=True):
                 st.write(sec.explanation)
                 st.markdown("**Key Takeaways:**")
                 for tip in sec.key_takeaways:
                     st.markdown(f"- {tip}")
+                st.markdown(
+                    f'<div class="resource-links">'
+                    f'<a class="res-link-btn res-video" href="{vid_url}" target="_blank" rel="noopener noreferrer">🎥 Watch Topic Videos</a>'
+                    f'<a class="res-link-btn res-reading" href="{read_url}" target="_blank" rel="noopener noreferrer">📚 Topic Notes & Guides</a>'
+                    f"</div>",
+                    unsafe_allow_html=True,
+                )
 
         st.markdown("### ✅ Revision Checklist")
         for idx, chk in enumerate(fp.revision_checklist):
